@@ -40,8 +40,8 @@ fn api(url: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&get(url, 4 << 20)?)?)
 }
 pub fn parse(q: &str) -> (&str, u32, u32) {
-    let re = regex::Regex::new(r"(?i)^(.+?)\s+(?:S(\d{1,2})E|EP?)?(\d{1,3})$").unwrap();
-    if let Some(c) = re.captures(q) {
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(.+?)\s+(?:S(\d{1,2})E|EP?)?(\d{1,3})$").unwrap());
+    if let Some(c) = RE.captures(q) {
         (
             c.get(1).unwrap().as_str(),
             c.get(2).and_then(|x| x.as_str().parse().ok()).unwrap_or(1),

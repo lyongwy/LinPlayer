@@ -1,3 +1,4 @@
+import { ListView } from "std-widgets.slint";
 import {
     Theme, TrackItemData, DanmakuLineData, ChapterMarkData, EpisodeItemData,
     StreamChoiceData, ServerLineItem, InterpLevelData, DanmakuSearchHit, DanmakuEpisodeHit
@@ -2143,12 +2144,10 @@ export component PlayerOverlayWindow inherits Window {
                             if root.online-message != "": Text {
                                 text: root.online-message; color: #bec3ce; font-size: 12px; overflow: elide;
                             }
-                            if root.online-results.length > 0: Flickable {
+                            if root.online-results.length > 0: ListView {
                                 height: min(216px, root.online-results.length * 61px);
-                                content-height: root.online-results.length * 61px;
-                                content-width: self.width;
                                 for row[i] in root.online-results: Rectangle {
-                                    y: i * 61px; height: 60px; width: parent.width;
+                                    height: 61px;
                                     background: item-hit.has-hover ? #ffffff12 : transparent;
                                     border-radius: 5px;
                                     Text { x: 6px; y: 2px; width: parent.width - 64px; height: 20px;

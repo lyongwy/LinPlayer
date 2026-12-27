@@ -740,20 +740,31 @@ impl PlayerController {
             use crate::online_sub::{self, Hit};
             type Results = Arc<std::sync::Mutex<Vec<Hit>>>;
             let results: Results = Arc::default();
-            let all: Results = Arc::default();
+            struct Candidate {
+                hit: Hit,
+                heading: String,
+                details: String,
+                languages: [bool; 8],
+            }
+            let all: Arc<std::sync::Mutex<Vec<Candidate>>> = Arc::default();
             let cached = all.clone();
             let filtered = results.clone();
             let panel = ctrl.overlay.clone();
             overlay.on_filter_online(move |language| {
                 let Some(o) = panel.upgrade() else { return };
-                let file = o.get_online_file().to_string();
-                let hits: Vec<Hit> = cached.lock().unwrap().iter()
-                    .filter(|h| h.accepts(language)).cloned().collect();
-                let names: Vec<slint::SharedString> = hits.iter().map(|h| h.name.as_str().into()).collect();
-                let query = o.get_online_heading();
-                let titles: Vec<slint::SharedString> = hits.iter().map(|h|h.heading(query.as_str()).into()).collect();
+                let Ok(index) = usize::try_from(language) else { return };
+                if index >= 8 { return; }
+                let mut hits = Vec::new();
+                let mut names = Vec::<SharedString>::new();
+                let mut titles = Vec::<SharedString>::new();
+                let mut details = Vec::<SharedString>::new();
+                for row in cached.lock().unwrap().iter().filter(|r| r.languages[index]) {
+                    hits.push(row.hit.clone());
+                    names.push(row.hit.name.as_str().into());
+                    titles.push(row.heading.as_str().into());
+                    details.push(row.details.as_str().into());
+                }
                 o.set_online_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
-                let details: Vec<slint::SharedString> = hits.iter().map(|h|h.details(&file).into()).collect();
                 o.set_online_details(ModelRc::from(Rc::new(VecModel::from(details))));
                 let actions: Vec<slint::SharedString> = hits.iter().map(|h| h.action().into()).collect();
                 o.set_online_language(language);
@@ -792,6 +803,7 @@ impl PlayerController {
                     let heading=if name!=first {format!("{name} S{season:02}E{ep:02}")}else{name.to_owned()};
                     ov.set_online_heading(heading.into());
                 }
+                let heading = ov.get_online_heading().to_string();
                 let file=ov.get_online_file().to_string();
                 let default=ov.get_online_default().to_string();
                 let handle = slint::Weak::clone(&w);
@@ -812,6 +824,18 @@ impl PlayerController {
                             hits
                         }),
                     };
+                    // Parse once on the search worker, including for later language switches.
+                    let found = found.map(|hits| hits.into_iter().map(|mut hit| {
+                        if hit.lang.is_empty() && hit.action() == "加载" {
+                            hit.lang = match source { 3 => "英语", 4 => "日语", _ => "" }.into();
+                        }
+                        Candidate {
+                            heading: hit.heading(&heading),
+                            details: hit.details(&file),
+                            languages: std::array::from_fn(|i| hit.accepts(i as i32)),
+                            hit,
+                        }
+                    }).collect::<Vec<_>>());
                     let _ = slint::invoke_from_event_loop(move || {
                         let Some(o) = handle.upgrade() else { return };
                         o.set_online_busy(false);
@@ -822,12 +846,7 @@ impl PlayerController {
                             return;
                         }
                         match found {
-                            Ok(mut hits) => {
-                                for h in &mut hits {
-                                    if h.lang.is_empty() && h.action()=="加载" {
-                                        h.lang=match source {3=>"英语",4=>"日语",_=>""}.into();
-                                    }
-                                }
+                            Ok(hits) => {
                                 *store.lock().unwrap() = hits;
                                 o.invoke_filter_online(0);
                             }
@@ -4242,8 +4261,16 @@ impl PlayerController {
         let ov_weak = self.overlay.clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ov) = ov_weak.upgrade() {
-                ov.set_audio_tracks(ModelRc::from(Rc::new(VecModel::from(audio))));
-                ov.set_subtitle_tracks(ModelRc::from(Rc::new(VecModel::from(sub))));
+                // Opening the drawer also requests tracks. Keep unchanged repeaters intact.
+                let changed = |model: ModelRc<TrackItemData>, rows: &[TrackItemData]| {
+                    model.row_count() != rows.len() || !model.iter().eq(rows.iter().cloned())
+                };
+                if changed(ov.get_audio_tracks(), &audio) {
+                    ov.set_audio_tracks(ModelRc::from(Rc::new(VecModel::from(audio))));
+                }
+                if changed(ov.get_subtitle_tracks(), &sub) {
+                    ov.set_subtitle_tracks(ModelRc::from(Rc::new(VecModel::from(sub))));
+                }
             }
         });
     }
