@@ -757,6 +757,24 @@ impl PlayerController {
             let all: Arc<std::sync::Mutex<Vec<Candidate>>> = Arc::default();
             let cached = all.clone();
             let filtered = results.clone();
+            let action_rows = results.clone();
+            let action_ctrl = ctrl.clone();
+            overlay.on_refresh_online_actions(move || {
+                let Some(o) = action_ctrl.overlay.upgrade() else {
+                    return;
+                };
+                if o.get_online_results().row_count() == 0 {
+                    return;
+                }
+                let library = action_ctrl.online.read().unwrap().clone();
+                let hits = action_rows.lock().unwrap();
+                let tracks = o.get_subtitle_tracks();
+                let secondary = o.get_active_secondary_sub();
+                let actions = library.actions(&hits, &tracks, &secondary);
+                if !o.get_online_actions().iter().eq(actions.iter().cloned()) {
+                    o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
+                }
+            });
             let panel = ctrl.overlay.clone();
             overlay.on_filter_online(move |language| {
                 let Some(o) = panel.upgrade() else { return };
@@ -778,20 +796,18 @@ impl PlayerController {
                 }
                 o.set_online_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
                 o.set_online_details(ModelRc::from(Rc::new(VecModel::from(details))));
-                let actions: Vec<slint::SharedString> =
-                    hits.iter().map(|h| h.action().into()).collect();
                 o.set_online_language(language);
                 o.set_online_message(
                     match (hits.len(), language) {
-                        (0, 0) => "未找到字幕，试试原名".to_owned(),
+                        (0, 0) => "未找到匹配字幕，试试其他片名或来源".to_owned(),
                         (0, _) => "没有匹配的语种，点击全部返回".to_owned(),
                         (n, _) => format!("{n} 条结果 · 语种按来源或文件名识别"),
                     }
                     .into(),
                 );
                 *filtered.lock().unwrap() = hits;
-                o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
                 o.set_online_results(ModelRc::from(Rc::new(VecModel::from(names))));
+                o.invoke_refresh_online_actions();
             });
             let rows = results.clone();
             let weak = ctrl.overlay.clone();
@@ -854,7 +870,12 @@ impl PlayerController {
                         return;
                     }
                     let found = match parent {
-                        Some(hit) => online_sub::providers::expand(&hit),
+                        Some(hit) => online_sub::providers::expand(&hit).map(|mut hits| {
+                            online_sub::episode_match::filter_kind(
+                                &mut hits, movie, !episode.is_empty(), &heading,
+                            );
+                            hits
+                        }),
                         None => online_sub::providers::multi(source, &query, &extra, movie).map(
                             |mut hits| {
                                 let first = query.split('|').next().unwrap_or("").trim();
@@ -867,10 +888,13 @@ impl PlayerController {
                                     season = s;
                                     ep = e;
                                 }
+                                online_sub::episode_match::filter_kind(
+                                    &mut hits, movie, episode, title,
+                                );
                                 if source == 0 {
                                     online_sub::episode_match::prefer_complete(&mut hits, runtime);
                                 }
-                                if source == 0 && episode {
+                                if source == 0 && !movie && episode {
                                     let titles = format!(
                                         "{title}|{extra}|{default_title}|{}",
                                         online_sub::episode_match::file_title(&file)
@@ -901,7 +925,7 @@ impl PlayerController {
                                     } else {
                                         hit.heading(&heading)
                                     },
-                                    details: hit.details(&file),
+                                    details: hit.details(&file, movie),
                                     languages: std::array::from_fn(|i| hit.accepts(i as i32)),
                                     hit,
                                 }
@@ -2539,9 +2563,11 @@ impl PlayerController {
                     let dm_query_default = dm_title.clone();
                     let movie = raw_type == "Movie";
                     let movie_title = detail["original_title"].as_str().unwrap_or("");
-                    let aliases = crate::online_sub::providers::aliases(
-                        if movie { movie_title } else { "" }, &dm_file_name,
-                    );
+                    let aliases = if movie {
+                        crate::online_sub::providers::movie_aliases(movie_title, &dm_file_name)
+                    } else {
+                        crate::online_sub::providers::aliases("", &dm_file_name)
+                    };
                     let online_owner = ctrl_meta.clone();
                     let online_file = dm_file_name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
@@ -4385,6 +4411,7 @@ impl PlayerController {
                 }
                 if changed(ov.get_subtitle_tracks(), &sub) {
                     ov.set_subtitle_tracks(ModelRc::from(Rc::new(VecModel::from(sub))));
+                    ov.invoke_refresh_online_actions();
                 }
             }
         });

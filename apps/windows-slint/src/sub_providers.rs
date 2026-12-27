@@ -109,7 +109,9 @@ fn search_query(source: i32, q: &str, movie: bool) -> Result<Vec<Hit>> {
                     out.push(row(name.trim(), u, "cat"))
                 }
             }
-            priority(&mut out, e);
+            if !movie {
+                priority(&mut out, e);
+            }
             if out.is_empty() {
                 out.push(row("站点未返回匹配项，打开网页搜索", url.into(), "web"))
             }
@@ -132,14 +134,18 @@ fn search_query(source: i32, q: &str, movie: bool) -> Result<Vec<Hit>> {
         4 => {
             for a in page(AJ)?.select(&Selector::parse("a[href$='.html']").unwrap()) {
                 let name = a.text().collect::<String>();
-                if !matches_title(&name, title) {
+                if !title.split('|').any(|alias| matches_title(&name, alias)) {
                     continue;
                 }
                 let Some(u) = link(AJ, a.attr("href").unwrap(), "/") else {
                     continue;
                 };
                 if seen.insert(u.clone()) {
-                    out.push(row(name.trim(), u, &format!("aj:{e}")))
+                    out.push(row(
+                        name.trim(),
+                        u,
+                        &format!("aj:{}", if movie { 0 } else { e }),
+                    ))
                 }
             }
             out.sort_by_key(|h| h.name.len());
@@ -213,7 +219,9 @@ pub fn expand(hit: &Hit) -> Result<Vec<Hit>> {
             };
             out.push(row(name, u, &ext));
         }
-        priority(&mut out, ep.parse()?);
+        if ep != "0" {
+            priority(&mut out, ep.parse()?);
+        }
     }
     Ok(out)
 }
@@ -258,7 +266,23 @@ pub fn aliases(original: &str, file: &str) -> String {
     }
     out.join("|")
 }
-pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>> {
+pub fn movie_aliases(original: &str, file: &str) -> String {
+    let title = super::episode_match::movie_file_title(file);
+    let mut names = Vec::new();
+    let original = original.trim();
+    if original.len() < 200
+        && !original.contains(['/', '\\', '?', '|', '=', '#'])
+        && !original.is_empty()
+    {
+        names.push(original);
+    }
+    if !title.is_empty() && !title.eq_ignore_ascii_case(original) {
+        names.push(&title);
+    }
+    names.join("|")
+}
+
+fn queries(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<String>> {
     let mut parts = q.split('|').map(str::trim).filter(|s| !s.is_empty());
     let first = parts.next().ok_or(anyhow::anyhow!("请填写片名"))?;
     let (title, season, ep) = parse_query(first, movie);
@@ -284,9 +308,21 @@ pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>>
         }
     }
     if source == 4 {
+        // AJATT is a static index: match every movie alias against a single download.
+        if movie {
+            return Ok(vec![queries.join("|")]);
+        }
         queries.sort_by_key(|q| !q.is_ascii());
         queries.truncate(1);
     }
+    Ok(queries)
+}
+
+pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>> {
+    ensure!(!(movie && source == 3), "Subvault 仅支持剧集");
+    let queries = queries(source, q, extra, movie)?;
+    let first = queries[0].as_str();
+    let (title, season, ep) = parse_query(first, movie);
     let mut out = vec![];
     let mut seen = HashSet::new();
     let mut ok = false;
@@ -329,7 +365,7 @@ pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>>
     } else {
         out.truncate(1)
     }
-    if !tail.is_empty() {
+    if first != title {
         let marker = format!("s{season:02}e{ep:02}");
         priority(&mut out, ep);
         out.sort_by_key(|h| !h.name.to_lowercase().contains(&marker));
@@ -339,6 +375,25 @@ pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>>
 #[cfg(test)]
 mod provider_tests {
     use super::*;
+    #[test]
+    fn localized_movie_keeps_numbers_and_limits_requests() {
+        let extra = movie_aliases("Original 42", "[Team] Film.Title.42.2026.1080p.strm");
+        assert_eq!(
+            queries(0, "示例 42", &extra, true).unwrap(),
+            ["示例 42", "Original 42", "Film Title 42"]
+        );
+        assert_eq!(
+            queries(0, "示例 42", "示例 42|Film|film", true).unwrap(),
+            ["示例 42", "Film"]
+        );
+        assert_eq!(queries(0, "示例 42", "", true).unwrap(), ["示例 42"]);
+        assert_eq!(
+            queries(4, "示例 42", &extra, true).unwrap(),
+            ["示例 42|Original 42|Film Title 42"]
+        );
+        assert!(multi(3, "示例 42", "", true).is_err());
+    }
+
     #[test]
     fn multilingual() {
         assert_eq!(

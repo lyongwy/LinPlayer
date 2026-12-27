@@ -152,9 +152,79 @@ re!(
     r"(?i)韩语|韩文|(?:^|[^a-z])(?:ko|kor|korean)(?:$|[^a-z])"
 );
 
+re!(
+    PREVIEW,
+    r"(?i)(?:^|[^a-z])(?:pv|teaser|trailer|preview)(?:[ ._-]*\d+)?(?:$|[^a-z])|预告片?|預告片?|予告編"
+);
+re!(
+    TV_NUMBER,
+    r"(?i)(?:\s+-\s+|\[|【)\d{2,3}(?:v\d+)?(?:$|[\]】 ._(])|(?:^|[ ._-])s(?:eason)?[ ._-]*\d{1,2}(?:$|[ ._-])|第[零一二三四五六七八九十两\d]+季"
+);
+re!(FILM, r"剧场版|劇場版|(?i:\bthe movie\b)");
+re!(
+    RELEASE,
+    r"(?i)[ ._\-\[(]+(?:(?:19|20)\d{2}|(?:720|1080|1440|2160)p|4k|web[ ._-]?(?:dl|rip)|blu[ ._-]?ray|bdrip|remux|x26[45]|hevc)(?:$|[^a-z0-9])"
+);
+
+// Strip release tags locally; never send paths, URL parameters or a full release name.
+pub fn movie_file_title(file: &str) -> String {
+    if file.contains(['?', '|', '=', '#']) || file.contains("://") {
+        return String::new();
+    }
+    let base = file.rsplit(['/', '\\']).next().unwrap_or("");
+    let stem = base
+        .rsplit_once('.')
+        .filter(|(_, ext)| {
+            matches!(
+                ext.to_ascii_lowercase().as_str(),
+                "mkv" | "mp4" | "avi" | "strm" | "m4v" | "mov" | "ts" | "m2ts" | "webm"
+            )
+        })
+        .map_or(base, |(s, _)| s);
+    let clean = GROUP.replace(stem, "");
+    let end = RELEASE.find(&clean).map_or(clean.len(), |m| m.start());
+    if end == clean.len() && clean == base {
+        return String::new();
+    }
+    let title = clean[..end]
+        .split('[')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .replace(['.', '_'], " ");
+    if title.len() > 150 || title.contains([':', '&']) || key(&title).chars().count() < 2 {
+        return String::new();
+    }
+    title.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+pub fn filter_kind(hits: &mut Vec<Hit>, movie: bool, episode: bool, title: &str) {
+    let preview = PREVIEW.is_match(title);
+    let film = FILM.is_match(title);
+    let numbered = TV_NUMBER.is_match(title) || EXPLICIT.is_match(title);
+    hits.retain(|h| {
+        if h.web().is_some() {
+            return true;
+        }
+        if !preview && PREVIEW.is_match(&h.name) {
+            return false;
+        }
+        if movie {
+            // Don't parse a trailing number or Roman numeral in a movie title as an episode.
+            numbered || !(EXPLICIT.is_match(&h.name) || TV_NUMBER.is_match(&h.name))
+        } else {
+            !episode || film || !FILM.is_match(&h.name)
+        }
+    });
+}
+
 // Prefer a matching runtime. Keep unknown lengths ahead of clearly truncated copies.
 pub fn prefer_complete(hits: &mut Vec<Hit>, seconds: f32) {
     let target = (seconds * 1000.) as u64;
+    // Last cue times can precede the credits. Only discard gross mismatches on long videos.
+    if target >= 600_000 {
+        hits.retain(|h| h.millis == 0 || h.millis.abs_diff(target) <= target / 100 * 35);
+    }
     hits.sort_by_key(|h| {
         let diff = h.millis.abs_diff(target);
         if target == 0 {
@@ -259,6 +329,80 @@ mod tests {
         );
         hits.into_iter().map(|h| h.name).collect()
     }
+    fn rows(names: &[&str]) -> Vec<Hit> {
+        names
+            .iter()
+            .map(|n| Hit {
+                name: (*n).into(),
+                ..Default::default()
+            })
+            .collect()
+    }
+
+    #[test]
+    fn movie_name_and_release_tags() {
+        assert_eq!(
+            movie_file_title(r"C:\Video\[Group] Example.Movie.42.2025.1080p.BluRay.mkv"),
+            "Example Movie 42"
+        );
+        assert_eq!(movie_file_title("Example 42.strm"), "Example 42");
+        assert_eq!(
+            movie_file_title("[Group] Example (2025) [HEVC].mp4"),
+            "Example"
+        );
+        assert_eq!(
+            movie_file_title("https://example.org/private.mp4?key=xyz"),
+            ""
+        );
+        assert_eq!(movie_file_title("opaque-id"), "");
+    }
+
+    #[test]
+    fn movie_excludes_previews_and_tv_but_keeps_sequels() {
+        let mut hits = rows(&[
+            "Example S01E02",
+            "Example - 02 [WEB]",
+            "Example 第三季",
+            "Example 第5集",
+            "Example [03].ass",
+            "Example 本PV.srt",
+            "Example Trailer 2",
+            "Example 预告片",
+            "Example 42.srt",
+            "Example II.ass",
+            "Example 剧场版",
+        ]);
+        filter_kind(&mut hits, true, false, "Example 42");
+        assert_eq!(
+            hits.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(),
+            ["Example 42.srt", "Example II.ass", "Example 剧场版"]
+        );
+        filter_kind(&mut hits, false, true, "Example");
+        assert_eq!(hits.len(), 2);
+    }
+
+    #[test]
+    fn reject_unrelated_lengths_only_with_reliable_runtime() {
+        let mut hits: Vec<_> = [52_000, 1_421_000, 0, 3_100_000, 5_000_000]
+            .into_iter()
+            .map(|millis| Hit {
+                name: format!("{millis}.ass"),
+                millis,
+                ..Default::default()
+            })
+            .collect();
+        for seconds in [0., 120.] {
+            let mut unknown = hits.clone();
+            prefer_complete(&mut unknown, seconds);
+            assert_eq!(unknown.len(), 5);
+        }
+        prefer_complete(&mut hits, 3138.);
+        assert_eq!(
+            hits.iter().map(|h| h.millis).collect::<Vec<_>>(),
+            [3_100_000, 0]
+        );
+    }
+
     #[test]
     fn strict() {
         let bad = [
@@ -366,7 +510,10 @@ fn result_summary() {
         ..Default::default()
     };
     assert_eq!(hit.heading("示例剧集 S01E02"), "S02E04  示例剧集");
-    assert_eq!(hit.details(""), "英语 · SRT · 23:42");
+    assert_eq!(hit.details("", false), "英语 · SRT · 23:42");
+    let unknown = Hit { millis: 0, ..hit };
+    assert_eq!(unknown.details("", true), "英语 · SRT · 时长未知");
+    assert_eq!(unknown.details("", false), "英语 · SRT");
 }
 
 #[test]

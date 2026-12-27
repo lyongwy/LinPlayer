@@ -51,6 +51,35 @@ fn tracks(ctx: &AppCtx) -> Result<Vec<Value>, &'static str> {
 }
 
 impl Library {
+    pub(super) fn actions(
+        &self,
+        hits: &[Hit],
+        tracks: &ModelRc<TrackItemData>,
+        secondary: &str,
+    ) -> Vec<SharedString> {
+        // Never wait on file IO or mpv from the UI. Completion refreshes the labels again.
+        let entries = self.tracks.try_lock().ok();
+        hits.iter()
+            .map(|hit| {
+                let entry = entries
+                    .as_ref()
+                    .and_then(|items| items.iter().find(|e| e.urls.contains(&hit.url)));
+                let track = entry.and_then(|e| {
+                    tracks.iter().find(|t| {
+                        t.online_owned && t.id.as_str() == e.id && t.title.as_str() == e.title
+                    })
+                });
+                match track {
+                    Some(t) if t.id.as_str() == secondary => "副字幕",
+                    Some(t) if t.selected => "主字幕",
+                    Some(_) => "已加载",
+                    None => hit.action(),
+                }
+                .into()
+            })
+            .collect()
+    }
+
     pub(super) fn owns(&self, id: &str, title: &str) -> bool {
         self.tracks
             .lock()
@@ -222,6 +251,7 @@ impl PlayerController {
                     {
                         o.set_active_secondary_sub("no".into());
                     }
+                    o.invoke_refresh_online_actions();
                     o.set_online_message(result.unwrap_or_else(|msg| msg).into());
                     o.set_online_busy(false);
                 }
@@ -233,6 +263,41 @@ impl PlayerController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn actions_follow_track_selection_aliases_and_removal() {
+        let library = Library::default();
+        let hits = ["first", "alias", "new"].map(|url| Hit {
+            url: url.into(),
+            ext: "srt".into(),
+            ..Default::default()
+        });
+        library.tracks.lock().unwrap().push(Entry {
+            id: "3".into(),
+            title: "sample".into(),
+            urls: vec!["first".into(), "alias".into()],
+            file: online_sub::save(b"test", "srt").unwrap(),
+        });
+        let labels = |selected: bool, secondary: &str, owned: bool| {
+            let tracks = ModelRc::from(Rc::new(VecModel::from(vec![TrackItemData {
+                id: "3".into(),
+                title: "sample".into(),
+                selected,
+                online_owned: owned,
+                ..Default::default()
+            }])));
+            library
+                .actions(&hits, &tracks, secondary)
+                .into_iter()
+                .map(|v| v.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(true, "no", true), ["主字幕", "主字幕", "加载"]);
+        assert_eq!(labels(true, "3", true), ["副字幕", "副字幕", "加载"]);
+        assert_eq!(labels(false, "no", true), ["已加载", "已加载", "加载"]);
+        assert_eq!(labels(true, "no", false), ["加载"; 3]);
+        library.tracks.lock().unwrap().clear();
+        assert_eq!(labels(true, "no", true), ["加载"; 3]);
+    }
     #[test]
     fn online_only_and_cleanup() {
         let file = online_sub::save(b"test", "srt").unwrap();

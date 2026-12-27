@@ -11,7 +11,7 @@ impl Hit {
             _ => "加载",
         }
     }
-    pub fn details(&self, file: &str) -> String {
+    pub fn details(&self, file: &str, movie: bool) -> String {
         let mut parts = vec![self.label()];
         if self.action() == "加载" {
             parts.push(self.ext.to_ascii_uppercase())
@@ -25,6 +25,8 @@ impl Hit {
                 self.millis / 60000,
                 self.millis / 1000 % 60
             ))
+        } else if movie && self.action() == "加载" {
+            parts.push("时长未知".into());
         }
         parts.join(" · ")
     }
@@ -131,6 +133,7 @@ pub fn message(err: &anyhow::Error) -> &'static str {
     match err.to_string().as_str() {
         "字幕源限流，请稍后重试" => "字幕源限流，请稍后重试",
         "字幕源拒绝访问，请切换来源" => "字幕源拒绝访问，请切换来源",
+        "Subvault 仅支持剧集" => "当前 Subvault 接口仅支持剧集，请切换来源",
         "无结果" => "未找到可用字幕",
         "请填写片名" => "请填写有效片名",
         "文件过大" => "文件过大，已取消下载",
