@@ -123,6 +123,9 @@ pub const ALL_COMMANDS: &[&str] = &[
     "player.setTrackRegexes",
     "player.setVolume",
     "player.shaderLevels",
+    "player.arnetState",
+    "player.arnetPrepare",
+    "player.arnetRemove",
     "player.status",
     "player.stopPlayback",
     "player.takePending",
@@ -281,6 +284,16 @@ pub const ALL_COMMANDS: &[&str] = &[
     "sync.bangumiCalendar",
     "sync.calendarLibrary",
     "sync.calendarDue",
+    "sync.webdavGetConfig",
+    "sync.webdavSetConfig",
+    "sync.webdavTest",
+    "sync.webdavResolveInitial",
+    "sync.webdavSyncNow",
+    "sync.webdavStatus",
+    "sync.webdavChangePassphrase",
+    "sync.webdavDisable",
+    "sync.webdavDisconnect",
+    "sync.webdavResetBackoff",
     "plugin.list",
     "plugin.pendingRestart",
     "plugin.inspect",
@@ -382,6 +395,29 @@ pub const ALL_COMMANDS: &[&str] = &[
     "mihomo.stop",
     "mihomo.status",
     "mihomo.logs",
+    "localmedia.getSettings",
+    "localmedia.setSettings",
+    "localmedia.getSourceConfig",
+    "localmedia.setSourceConfig",
+    "localmedia.scan",
+    "localmedia.cancelScan",
+    "localmedia.scanStatus",
+    "localmedia.unmatched",
+    "localmedia.searchMatch",
+    "localmedia.applyMatch",
+    "localmedia.reportMediaInfo",
+    "localmedia.refreshRules",
+    "clouddrive.listDrivers",
+    "clouddrive.startQR",
+    "clouddrive.pollQR",
+    "clouddrive.cancelQR",
+    "clouddrive.loginPassword",
+    "clouddrive.sendSMS",
+    "clouddrive.loginSMS",
+    "clouddrive.loginCookie",
+    "clouddrive.loginToken",
+    "clouddrive.listSpaces",
+    "clouddrive.setSpace",
 ];
 
 /// 核心层命令的类型化包装。**生成的,不要手写。**
@@ -605,7 +641,7 @@ pub trait LinPlayerCommands {
         self.call("account.updateAccount", args)
     }
 
-    // ---- 播放器 · player.* (63 条) ----
+    // ---- 播放器 · player.* (66 条) ----
     fn player_add_subtitle(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("player.addSubtitle", args)
     }
@@ -740,6 +776,15 @@ pub trait LinPlayerCommands {
     }
     fn player_shader_levels(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("player.shaderLevels", args)
+    }
+    fn player_arnet_state(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("player.arnetState", args)
+    }
+    fn player_arnet_prepare(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("player.arnetPrepare", args)
+    }
+    fn player_arnet_remove(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("player.arnetRemove", args)
     }
     fn player_status(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("player.status", args)
@@ -1168,7 +1213,7 @@ pub trait LinPlayerCommands {
         self.call("companion.setNowPlaying", args)
     }
 
-    // ---- 同步账号与追剧日历 · sync.* (20 条) ----
+    // ---- 同步账号与追剧日历 · sync.* (30 条) ----
     fn sync_trakt_account(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("sync.traktAccount", args)
     }
@@ -1228,6 +1273,36 @@ pub trait LinPlayerCommands {
     }
     fn sync_calendar_due(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("sync.calendarDue", args)
+    }
+    fn sync_webdav_get_config(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavGetConfig", args)
+    }
+    fn sync_webdav_set_config(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavSetConfig", args)
+    }
+    fn sync_webdav_test(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavTest", args)
+    }
+    fn sync_webdav_resolve_initial(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavResolveInitial", args)
+    }
+    fn sync_webdav_sync_now(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavSyncNow", args)
+    }
+    fn sync_webdav_status(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavStatus", args)
+    }
+    fn sync_webdav_change_passphrase(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavChangePassphrase", args)
+    }
+    fn sync_webdav_disable(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavDisable", args)
+    }
+    fn sync_webdav_disconnect(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavDisconnect", args)
+    }
+    fn sync_webdav_reset_backoff(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("sync.webdavResetBackoff", args)
     }
 
     // ---- 插件 · plugin.* (61 条) ----
@@ -1537,5 +1612,78 @@ pub trait LinPlayerCommands {
     }
     fn mihomo_logs(&self, args: Value) -> Result<Value, Self::Error> {
         self.call("mihomo.logs", args)
+    }
+
+    // ---- 本地与网盘刮削 · localmedia.* (12 条) ----
+    fn localmedia_get_settings(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.getSettings", args)
+    }
+    fn localmedia_set_settings(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.setSettings", args)
+    }
+    fn localmedia_get_source_config(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.getSourceConfig", args)
+    }
+    fn localmedia_set_source_config(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.setSourceConfig", args)
+    }
+    fn localmedia_scan(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.scan", args)
+    }
+    fn localmedia_cancel_scan(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.cancelScan", args)
+    }
+    fn localmedia_scan_status(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.scanStatus", args)
+    }
+    fn localmedia_unmatched(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.unmatched", args)
+    }
+    fn localmedia_search_match(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.searchMatch", args)
+    }
+    fn localmedia_apply_match(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.applyMatch", args)
+    }
+    fn localmedia_report_media_info(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.reportMediaInfo", args)
+    }
+    fn localmedia_refresh_rules(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("localmedia.refreshRules", args)
+    }
+
+    // ---- 网盘接入 · clouddrive.* (11 条) ----
+    fn clouddrive_list_drivers(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.listDrivers", args)
+    }
+    fn clouddrive_start_qr(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.startQR", args)
+    }
+    fn clouddrive_poll_qr(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.pollQR", args)
+    }
+    fn clouddrive_cancel_qr(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.cancelQR", args)
+    }
+    fn clouddrive_login_password(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.loginPassword", args)
+    }
+    fn clouddrive_send_sms(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.sendSMS", args)
+    }
+    fn clouddrive_login_sms(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.loginSMS", args)
+    }
+    fn clouddrive_login_cookie(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.loginCookie", args)
+    }
+    fn clouddrive_login_token(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.loginToken", args)
+    }
+    fn clouddrive_list_spaces(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.listSpaces", args)
+    }
+    fn clouddrive_set_space(&self, args: Value) -> Result<Value, Self::Error> {
+        self.call("clouddrive.setSpace", args)
     }
 }

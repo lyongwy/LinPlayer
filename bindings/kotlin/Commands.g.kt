@@ -143,6 +143,9 @@ object LinPlayerCommandNames {
         "player.setTrackRegexes",
         "player.setVolume",
         "player.shaderLevels",
+        "player.arnetState",
+        "player.arnetPrepare",
+        "player.arnetRemove",
         "player.status",
         "player.stopPlayback",
         "player.takePending",
@@ -301,6 +304,16 @@ object LinPlayerCommandNames {
         "sync.bangumiCalendar",
         "sync.calendarLibrary",
         "sync.calendarDue",
+        "sync.webdavGetConfig",
+        "sync.webdavSetConfig",
+        "sync.webdavTest",
+        "sync.webdavResolveInitial",
+        "sync.webdavSyncNow",
+        "sync.webdavStatus",
+        "sync.webdavChangePassphrase",
+        "sync.webdavDisable",
+        "sync.webdavDisconnect",
+        "sync.webdavResetBackoff",
         "plugin.list",
         "plugin.pendingRestart",
         "plugin.inspect",
@@ -402,6 +415,29 @@ object LinPlayerCommandNames {
         "mihomo.stop",
         "mihomo.status",
         "mihomo.logs",
+        "localmedia.getSettings",
+        "localmedia.setSettings",
+        "localmedia.getSourceConfig",
+        "localmedia.setSourceConfig",
+        "localmedia.scan",
+        "localmedia.cancelScan",
+        "localmedia.scanStatus",
+        "localmedia.unmatched",
+        "localmedia.searchMatch",
+        "localmedia.applyMatch",
+        "localmedia.reportMediaInfo",
+        "localmedia.refreshRules",
+        "clouddrive.listDrivers",
+        "clouddrive.startQR",
+        "clouddrive.pollQR",
+        "clouddrive.cancelQR",
+        "clouddrive.loginPassword",
+        "clouddrive.sendSMS",
+        "clouddrive.loginSMS",
+        "clouddrive.loginCookie",
+        "clouddrive.loginToken",
+        "clouddrive.listSpaces",
+        "clouddrive.setSpace",
     )
 }
 
@@ -547,7 +583,7 @@ suspend fun LinPlayerCommands.accountTestConnection(args: Map<String, Any?>? = n
 suspend fun LinPlayerCommands.accountUpdateAccount(args: Map<String, Any?>? = null): JsonElement =
     call("account.updateAccount", args)
 
-// ---- 播放器 · player.* (63 条) ----
+// ---- 播放器 · player.* (66 条) ----
 suspend fun LinPlayerCommands.playerAddSubtitle(args: Map<String, Any?>? = null): JsonElement =
     call("player.addSubtitle", args)
 suspend fun LinPlayerCommands.playerChapterInfo(args: Map<String, Any?>? = null): JsonElement =
@@ -638,6 +674,12 @@ suspend fun LinPlayerCommands.playerSetVolume(args: Map<String, Any?>? = null): 
     call("player.setVolume", args)
 suspend fun LinPlayerCommands.playerShaderLevels(args: Map<String, Any?>? = null): JsonElement =
     call("player.shaderLevels", args)
+suspend fun LinPlayerCommands.playerArnetState(args: Map<String, Any?>? = null): JsonElement =
+    call("player.arnetState", args)
+suspend fun LinPlayerCommands.playerArnetPrepare(args: Map<String, Any?>? = null): JsonElement =
+    call("player.arnetPrepare", args)
+suspend fun LinPlayerCommands.playerArnetRemove(args: Map<String, Any?>? = null): JsonElement =
+    call("player.arnetRemove", args)
 suspend fun LinPlayerCommands.playerStatus(args: Map<String, Any?>? = null): JsonElement =
     call("player.status", args)
 suspend fun LinPlayerCommands.playerStopPlayback(args: Map<String, Any?>? = null): JsonElement =
@@ -927,7 +969,7 @@ suspend fun LinPlayerCommands.companionSetEnabled(args: Map<String, Any?>? = nul
 suspend fun LinPlayerCommands.companionSetNowPlaying(args: Map<String, Any?>? = null): JsonElement =
     call("companion.setNowPlaying", args)
 
-// ---- 同步账号与追剧日历 · sync.* (20 条) ----
+// ---- 同步账号与追剧日历 · sync.* (30 条) ----
 suspend fun LinPlayerCommands.syncTraktAccount(args: Map<String, Any?>? = null): JsonElement =
     call("sync.traktAccount", args)
 suspend fun LinPlayerCommands.syncTraktDeviceCode(args: Map<String, Any?>? = null): JsonElement =
@@ -968,6 +1010,26 @@ suspend fun LinPlayerCommands.syncCalendarLibrary(args: Map<String, Any?>? = nul
     call("sync.calendarLibrary", args)
 suspend fun LinPlayerCommands.syncCalendarDue(args: Map<String, Any?>? = null): JsonElement =
     call("sync.calendarDue", args)
+suspend fun LinPlayerCommands.syncWebdavGetConfig(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavGetConfig", args)
+suspend fun LinPlayerCommands.syncWebdavSetConfig(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavSetConfig", args)
+suspend fun LinPlayerCommands.syncWebdavTest(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavTest", args)
+suspend fun LinPlayerCommands.syncWebdavResolveInitial(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavResolveInitial", args)
+suspend fun LinPlayerCommands.syncWebdavSyncNow(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavSyncNow", args)
+suspend fun LinPlayerCommands.syncWebdavStatus(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavStatus", args)
+suspend fun LinPlayerCommands.syncWebdavChangePassphrase(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavChangePassphrase", args)
+suspend fun LinPlayerCommands.syncWebdavDisable(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavDisable", args)
+suspend fun LinPlayerCommands.syncWebdavDisconnect(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavDisconnect", args)
+suspend fun LinPlayerCommands.syncWebdavResetBackoff(args: Map<String, Any?>? = null): JsonElement =
+    call("sync.webdavResetBackoff", args)
 
 // ---- 插件 · plugin.* (61 条) ----
 suspend fun LinPlayerCommands.pluginList(args: Map<String, Any?>? = null): JsonElement =
@@ -1176,3 +1238,53 @@ suspend fun LinPlayerCommands.mihomoStatus(args: Map<String, Any?>? = null): Jso
     call("mihomo.status", args)
 suspend fun LinPlayerCommands.mihomoLogs(args: Map<String, Any?>? = null): JsonElement =
     call("mihomo.logs", args)
+
+// ---- 本地与网盘刮削 · localmedia.* (12 条) ----
+suspend fun LinPlayerCommands.localmediaGetSettings(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.getSettings", args)
+suspend fun LinPlayerCommands.localmediaSetSettings(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.setSettings", args)
+suspend fun LinPlayerCommands.localmediaGetSourceConfig(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.getSourceConfig", args)
+suspend fun LinPlayerCommands.localmediaSetSourceConfig(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.setSourceConfig", args)
+suspend fun LinPlayerCommands.localmediaScan(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.scan", args)
+suspend fun LinPlayerCommands.localmediaCancelScan(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.cancelScan", args)
+suspend fun LinPlayerCommands.localmediaScanStatus(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.scanStatus", args)
+suspend fun LinPlayerCommands.localmediaUnmatched(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.unmatched", args)
+suspend fun LinPlayerCommands.localmediaSearchMatch(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.searchMatch", args)
+suspend fun LinPlayerCommands.localmediaApplyMatch(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.applyMatch", args)
+suspend fun LinPlayerCommands.localmediaReportMediaInfo(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.reportMediaInfo", args)
+suspend fun LinPlayerCommands.localmediaRefreshRules(args: Map<String, Any?>? = null): JsonElement =
+    call("localmedia.refreshRules", args)
+
+// ---- 网盘接入 · clouddrive.* (11 条) ----
+suspend fun LinPlayerCommands.clouddriveListDrivers(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.listDrivers", args)
+suspend fun LinPlayerCommands.clouddriveStartQR(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.startQR", args)
+suspend fun LinPlayerCommands.clouddrivePollQR(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.pollQR", args)
+suspend fun LinPlayerCommands.clouddriveCancelQR(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.cancelQR", args)
+suspend fun LinPlayerCommands.clouddriveLoginPassword(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.loginPassword", args)
+suspend fun LinPlayerCommands.clouddriveSendSMS(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.sendSMS", args)
+suspend fun LinPlayerCommands.clouddriveLoginSMS(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.loginSMS", args)
+suspend fun LinPlayerCommands.clouddriveLoginCookie(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.loginCookie", args)
+suspend fun LinPlayerCommands.clouddriveLoginToken(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.loginToken", args)
+suspend fun LinPlayerCommands.clouddriveListSpaces(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.listSpaces", args)
+suspend fun LinPlayerCommands.clouddriveSetSpace(args: Map<String, Any?>? = null): JsonElement =
+    call("clouddrive.setSpace", args)
