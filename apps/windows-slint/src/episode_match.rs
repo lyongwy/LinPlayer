@@ -168,7 +168,7 @@ pub fn prefer_complete(hits: &mut Vec<Hit>, seconds: f32) {
         }
     });
     let mut seen = HashSet::new();
-    hits.retain(|h| seen.insert(h.name.to_lowercase()));
+    hits.retain(|h| seen.insert((h.name.to_lowercase(), h.label())));
 }
 pub fn same(name: &str, file: &str) -> bool {
     let stem = file.rsplit_once('.').map_or(file, |p| p.0);
@@ -206,7 +206,7 @@ pub fn filter(hits: &mut Vec<Hit>, season: u32, ep: u32, titles: &str, file: &st
         if !exact && !named && !keys.is_empty() {
             continue;
         }
-        if !seen.insert(norm) {
+        if !seen.insert((norm, h.label())) {
             continue;
         }
         let tier = if exact {
@@ -367,4 +367,19 @@ fn result_summary() {
     };
     assert_eq!(hit.heading("示例剧集 S01E02"), "S02E04  示例剧集");
     assert_eq!(hit.details(""), "英语 · SRT · 23:42");
+}
+
+#[test]
+fn same_name_distinct_languages() {
+    let mut hits: Vec<_> = ["日语", "英语", "日语"]
+        .into_iter()
+        .map(|l| Hit {
+            name: "Example S01E02.srt".into(),
+            lang: l.into(),
+            ..Default::default()
+        })
+        .collect();
+    prefer_complete(&mut hits, 1200.);
+    filter(&mut hits, 1, 2, "Example", "");
+    assert_eq!(hits.len(), 2);
 }

@@ -1101,6 +1101,8 @@ export component PlayerOverlayWindow inherits Window {
         }
     }
     callback online-load(int);
+    callback remove-online(string);
+    in-out property <bool> online-movie: false;
     function search-now() {
         if (!root.online-busy && root.online-query != "") {
             root.online-search(root.online-query, -1);
@@ -2189,16 +2191,29 @@ export component PlayerOverlayWindow inherits Window {
                                 VerticalLayout {
                                     padding: 4px;
                                     spacing: 2px;
-                                    for tr in root.subtitle-tracks: DrawerListRow {
-                                        label: tr.title;
-                                        badge: tr.lang;
-                                        badge-pill: tr.lang != "";
-                                        badge-color: #A8AEBC;
-                                        icon: @image-url("../icons/subtitles.svg");
-                                        has-icon: true;
-                                        active: tr.selected;
-                                        clicked => { root.select-track("sub", tr.id); }
-                                        hovered-move => { root.pointer-activity(); }
+                                    for tr in root.subtitle-tracks: HorizontalLayout {
+                                        spacing: 3px;
+                                        DrawerListRow {
+                                            horizontal-stretch: 1;
+                                            label: tr.title;
+                                            badge: tr.lang;
+                                            badge-pill: tr.lang != "";
+                                            badge-color: #A8AEBC;
+                                            icon: @image-url("../icons/subtitles.svg");
+                                            has-icon: true;
+                                            active: tr.selected;
+                                            clicked => { root.select-track("sub", tr.id); }
+                                            hovered-move => { root.pointer-activity(); }
+                                        }
+                                        if tr.online-owned: Rectangle {
+                                            width: 44px; border-radius: 5px;
+                                            background: remove-hit.has-hover ? #ff555522 : transparent;
+                                            Text { text: "移除"; color: #ff9999; font-size: 12px;
+                                                horizontal-alignment: center; vertical-alignment: center; }
+                                            remove-hit := TouchArea { mouse-cursor: pointer;
+                                                clicked => { if !root.online-busy { root.remove-online(tr.id); } }
+                                            }
+                                        }
                                     }
                                 }
                             }

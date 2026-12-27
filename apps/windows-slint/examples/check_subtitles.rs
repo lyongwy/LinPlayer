@@ -2,11 +2,13 @@
 mod online_sub;
 use online_sub::providers::*;
 fn main() {
-    let query = std::env::args().nth(1).expect("provide a subtitle search query");
+    let query = std::env::args()
+        .nth(1)
+        .expect("provide a subtitle search query");
     let q = query.as_str();
     for src in [2, 3, 4, 0] {
         let result = (|| -> anyhow::Result<()> {
-            let mut hits = search(src, q)?;
+            let mut hits = multi(src, q, "", false)?;
             println!("{src}: {} results", hits.len());
             if hits.is_empty() {
                 return Ok(());
@@ -25,11 +27,7 @@ fn main() {
             if let Some(h) = hits.first() {
                 println!("{}: {} files, {} {}", src, hits.len(), h.action(), h.name);
                 if h.action() == "加载" {
-                    println!(
-                        "{}: {} bytes",
-                        src,
-                        online_sub::download(h)?.as_file().metadata()?.len()
-                    )
+                    println!("{}: {} bytes", src, online_sub::fetch(h)?.len())
                 }
             }
             Ok(())

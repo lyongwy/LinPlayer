@@ -27,6 +27,8 @@ use crate::{
 };
 
 use super::{AppCtx, str_field};
+#[path = "player_online.rs"]
+mod player_online;
 
 const CLOCK_DEADBAND_SECS: f64 = 0.030;
 const CLOCK_HARD_SNAP_SECS: f64 = 1.0;
@@ -327,6 +329,7 @@ pub struct PlayerController {
     danmaku_on: Arc<Mutex<bool>>,
     clock: Arc<Mutex<PlaybackClock>>,
     active_item: Arc<RwLock<ActivePlayItem>>,
+    online: RwLock<Arc<player_online::Library>>,
     last_tracks: Arc<RwLock<Vec<TrackRecord>>>,
     season_tracks: Arc<RwLock<HashMap<String, SeasonTrackPref>>>,
     overlay_drop_installed: Mutex<bool>,
@@ -415,6 +418,7 @@ impl PlayerController {
                 resume_prompt_until: None,
                 eof_handled: false,
             })),
+            online: Default::default(),
             active_item: Arc::new(RwLock::new(ActivePlayItem::default())),
             last_tracks: Arc::new(RwLock::new(Vec::new())),
             season_tracks: Arc::new(RwLock::new(HashMap::new())),
@@ -752,8 +756,12 @@ impl PlayerController {
             let panel = ctrl.overlay.clone();
             overlay.on_filter_online(move |language| {
                 let Some(o) = panel.upgrade() else { return };
-                let Ok(index) = usize::try_from(language) else { return };
-                if index >= 8 { return; }
+                let Ok(index) = usize::try_from(language) else {
+                    return;
+                };
+                if index >= 8 {
+                    return;
+                }
                 let mut hits = Vec::new();
                 let mut names = Vec::<SharedString>::new();
                 let mut titles = Vec::<SharedString>::new();
@@ -766,20 +774,30 @@ impl PlayerController {
                 }
                 o.set_online_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
                 o.set_online_details(ModelRc::from(Rc::new(VecModel::from(details))));
-                let actions: Vec<slint::SharedString> = hits.iter().map(|h| h.action().into()).collect();
+                let actions: Vec<slint::SharedString> =
+                    hits.iter().map(|h| h.action().into()).collect();
                 o.set_online_language(language);
-                o.set_online_message(match (hits.len(),language) {
-                    (0,0) => "未找到字幕，试试原名".to_owned(),
-                    (0,_) => "没有匹配的语种，点击全部返回".to_owned(),
-                    (n,_) => format!("{n} 条结果 · 语种按来源或文件名识别"),
-                }.into());
+                o.set_online_message(
+                    match (hits.len(), language) {
+                        (0, 0) => "未找到字幕，试试原名".to_owned(),
+                        (0, _) => "没有匹配的语种，点击全部返回".to_owned(),
+                        (n, _) => format!("{n} 条结果 · 语种按来源或文件名识别"),
+                    }
+                    .into(),
+                );
                 *filtered.lock().unwrap() = hits;
                 o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
                 o.set_online_results(ModelRc::from(Rc::new(VecModel::from(names))));
             });
             let rows = results.clone();
             let weak = ctrl.overlay.clone();
+            let search_ctrl = ctrl.clone();
+            let search_ctx = ctx.clone();
             overlay.on_online_search(move |query, index| {
+                let owner = search_ctrl.clone();
+                let search_ctx = search_ctx.clone();
+                let library = owner.online.read().unwrap().clone();
+                let before = owner.active_item.read().unwrap().clone();
                 let Some(ov) = weak.upgrade() else { return };
                 ov.set_online_busy(true);
                 ov.set_online_message("正在搜索…".into());
@@ -787,8 +805,14 @@ impl PlayerController {
                 ov.set_online_language(0);
                 ov.set_online_results(Default::default());
                 let source = ov.get_online_source();
-                let auto = ov.get_online_query() == ov.get_media_title() || ov.get_online_query() == ov.get_online_default();
-                let extra=if auto {ov.get_online_aliases().to_string()}else{String::new()};
+                let auto = ov.get_online_query() == ov.get_media_title()
+                    || ov.get_online_query() == ov.get_online_default();
+                let movie = ov.get_online_movie();
+                let extra = if auto {
+                    ov.get_online_aliases().to_string()
+                } else {
+                    String::new()
+                };
                 let parent = rows.lock().unwrap().get(index as usize).cloned();
                 rows.lock().unwrap().clear();
                 let store = all.clone();
@@ -796,47 +820,94 @@ impl PlayerController {
                 let w = weak.clone();
                 let title = ov.get_media_title().to_string();
                 let episode = ov.get_media_subtitle().to_string();
-                let query = if auto && !ov.get_online_default().is_empty() { ov.get_online_default().to_string() } else { query.to_string() };
+                let query = if auto && !ov.get_online_default().is_empty() {
+                    ov.get_online_default().to_string()
+                } else {
+                    query.to_string()
+                };
                 if parent.is_none() {
-                    let first=query.split('|').next().unwrap_or("").trim();
-                    let (name,season,ep)=online_sub::providers::parse(first);
-                    let heading=if name!=first {format!("{name} S{season:02}E{ep:02}")}else{name.to_owned()};
+                    let first = query.split('|').next().unwrap_or("").trim();
+                    let (name, season, ep) = online_sub::providers::parse_query(first, movie);
+                    let heading = if name != first {
+                        format!("{name} S{season:02}E{ep:02}")
+                    } else {
+                        name.to_owned()
+                    };
                     ov.set_online_heading(heading.into());
                 }
                 let heading = ov.get_online_heading().to_string();
-                let file=ov.get_online_file().to_string();
-                let default=ov.get_online_default().to_string();
+                let file = ov.get_online_file().to_string();
+                let default = ov.get_online_default().to_string();
                 let handle = slint::Weak::clone(&w);
                 std::thread::spawn(move || {
+                    let extra = if auto && parent.is_none() && !movie {
+                        let original = library.original(&search_ctx, &before);
+                        online_sub::providers::aliases(&original, &file)
+                    } else {
+                        extra
+                    };
+                    if !owner.online_current(&library, &before) {
+                        return;
+                    }
                     let found = match parent {
                         Some(hit) => online_sub::providers::expand(&hit),
-                        None => online_sub::providers::multi(source, &query,&extra).map(|mut hits|{
-                            let first=query.split('|').next().unwrap_or("").trim();
-                            let (title,mut season,mut ep)=online_sub::providers::parse(first);
-                            let (default_title,s,e)=online_sub::providers::parse(&default);
-                            let episode=first!=title || default_title!=default;
-                            if first==title{season=s;ep=e;}
-                            if source==0 { online_sub::episode_match::prefer_complete(&mut hits,runtime); }
-                            if source==0 && episode{
-                                let titles=format!("{title}|{extra}|{default_title}|{}",online_sub::episode_match::file_title(&file));
-                                online_sub::episode_match::filter(&mut hits,season,ep,&titles,&file);
-                            }
-                            hits
-                        }),
+                        None => online_sub::providers::multi(source, &query, &extra, movie).map(
+                            |mut hits| {
+                                let first = query.split('|').next().unwrap_or("").trim();
+                                let (title, mut season, mut ep) =
+                                    online_sub::providers::parse_query(first, movie);
+                                let (default_title, s, e) =
+                                    online_sub::providers::parse_query(&default, movie);
+                                let episode = first != title || default_title != default;
+                                if first == title {
+                                    season = s;
+                                    ep = e;
+                                }
+                                if source == 0 {
+                                    online_sub::episode_match::prefer_complete(&mut hits, runtime);
+                                }
+                                if source == 0 && episode {
+                                    let titles = format!(
+                                        "{title}|{extra}|{default_title}|{}",
+                                        online_sub::episode_match::file_title(&file)
+                                    );
+                                    online_sub::episode_match::filter(
+                                        &mut hits, season, ep, &titles, &file,
+                                    );
+                                }
+                                hits
+                            },
+                        ),
                     };
                     // Parse once on the search worker, including for later language switches.
-                    let found = found.map(|hits| hits.into_iter().map(|mut hit| {
-                        if hit.lang.is_empty() && hit.action() == "加载" {
-                            hit.lang = match source { 3 => "英语", 4 => "日语", _ => "" }.into();
-                        }
-                        Candidate {
-                            heading: hit.heading(&heading),
-                            details: hit.details(&file),
-                            languages: std::array::from_fn(|i| hit.accepts(i as i32)),
-                            hit,
-                        }
-                    }).collect::<Vec<_>>());
+                    let found = found.map(|hits| {
+                        hits.into_iter()
+                            .map(|mut hit| {
+                                if hit.lang.is_empty() && hit.action() == "加载" {
+                                    hit.lang = match source {
+                                        3 => "英语",
+                                        4 => "日语",
+                                        _ => "",
+                                    }
+                                    .into();
+                                }
+                                Candidate {
+                                    heading: if movie {
+                                        heading.clone()
+                                    } else {
+                                        hit.heading(&heading)
+                                    },
+                                    details: hit.details(&file),
+                                    languages: std::array::from_fn(|i| hit.accepts(i as i32)),
+                                    hit,
+                                }
+                            })
+                            .collect::<Vec<_>>()
+                    });
                     let _ = slint::invoke_from_event_loop(move || {
+                        if !owner.online_current(&library, &before) {
+                            return;
+                        }
                         let Some(o) = handle.upgrade() else { return };
                         o.set_online_busy(false);
                         if o.get_media_title().as_str() != title
@@ -850,14 +921,18 @@ impl PlayerController {
                                 *store.lock().unwrap() = hits;
                                 o.invoke_filter_online(0);
                             }
-                            Err(_) => o.set_online_message("字幕源请求失败，请稍后重试或切换来源".into()),
+                            Err(e) => o.set_online_message(online_sub::message(&e).into()),
                         }
                     });
                 });
             });
             let c = ctx.clone();
             let ctrl_load = Arc::clone(&ctrl);
-            let files = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let removal = ctrl.clone();
+            let remove_ctx = ctx.clone();
+            overlay.on_remove_online(move |id| {
+                removal.run_online(remove_ctx.clone(), player_online::Action::Remove(id.to_string()))
+            });
             overlay.on_online_load(move |idx| {
                 let Some(ov) = ctrl_load.overlay.upgrade() else {
                     return;
@@ -874,45 +949,7 @@ impl PlayerController {
                     ov.invoke_online_search(ov.get_online_query(), idx);
                     return;
                 }
-                let ctrl_bg = ctrl_load.clone();
-                let ctx = c.clone();
-                let files = files.clone();
-                let before = ctrl_bg.active_item.read().unwrap().clone();
-                ov.set_online_busy(true);
-                ov.set_online_message("正在加载…".into());
-                std::thread::spawn(move || {
-                    let status = match online_sub::download(&hit) {
-                        Ok(file) => {
-                            let current = ctrl_bg.active_item.read().unwrap().clone();
-                            if before.item_id != current.item_id
-                                || before.server != current.server
-                                || before.local_path != current.local_path
-                            {
-                                "已换集，取消加载"
-                            } else if ctx
-                                .core
-                                .player_add_subtitle(
-                                    json!({"url":file.path(),"title":format!("{} · {}",hit.label(),hit.name),"select":true}),
-                                )
-                                .is_ok()
-                            {
-                                files.lock().unwrap().push(file);
-                                ctrl_bg.refresh_tracks(&ctx);
-                                "已加载并选中"
-                            } else {
-                                "加载失败，请先播放视频"
-                            }
-                        }
-                        Err(_) => "下载失败，请换一条字幕",
-                    };
-                    let w = ctrl_bg.overlay.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(o) = w.upgrade() {
-                            o.set_online_message(status.into());
-                            o.set_online_busy(false);
-                        }
-                    });
-                });
+                ctrl_load.run_online(c.clone(), player_online::Action::Load(hit));
             });
         }
         {
@@ -2367,12 +2404,17 @@ impl PlayerController {
         };
         let ctx_bg = ctx.clone();
         let ctrl_bg = Arc::clone(self);
+        let metadata_library = self.online.read().unwrap().clone();
 
         std::thread::spawn(move || {
             {
+                if !Arc::ptr_eq(&ctrl_bg.online.read().unwrap(), &metadata_library) {
+                    return;
+                }
                 let mut act = ctrl_bg.active_item.write().unwrap();
                 act.item_id = item_id.clone();
                 act.server = sess.server.clone();
+                act.series_id.clear();
                 act.local_path.clear();
             }
 
@@ -2455,12 +2497,17 @@ impl PlayerController {
                     let ov_weak = ctrl_meta.overlay.clone();
                     let host_weak = ctrl_meta.host_ui.clone();
                     let dm_query_default = dm_title.clone();
-                    let alias_title=if !series_id.is_empty(){
-                        ctx_meta.core.emby_item_detail(sess_meta.to_args_with(json!({"item_id":series_id}))).ok().map(|v|str_field(&v,"original_title")).unwrap_or_default()
-                    }else{str_field(&detail,"original_title")};
-                    let aliases=crate::online_sub::providers::aliases(&alias_title,&dm_file_name);
-                    let online_file=dm_file_name.clone();
+                    let movie = raw_type == "Movie";
+                    let movie_title = detail["original_title"].as_str().unwrap_or("");
+                    let aliases = crate::online_sub::providers::aliases(
+                        if movie { movie_title } else { "" }, &dm_file_name,
+                    );
+                    let online_owner = ctrl_meta.clone();
+                    let online_file = dm_file_name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
+                        if !Arc::ptr_eq(&online_owner.online.read().unwrap(), &metadata_library) {
+                            return;
+                        }
                         if let Some(hw) = host_weak.as_ref().and_then(|w| w.upgrade()) {
                             let win_t = if sub.is_empty() {
                                 title.clone()
@@ -2471,10 +2518,13 @@ impl PlayerController {
                         }
                         if let Some(ov) = ov_weak.upgrade() {
                             let query = match dm_episode_no {
-                                Some(ep) if dm_season_no.unwrap_or(1)>1 => format!("{title} S{:02}E{ep:02}",dm_season_no.unwrap_or(1)),
+                                Some(ep) if dm_season_no.unwrap_or(1) != 1 => {
+                                    format!("{title} S{:02}E{ep:02}", dm_season_no.unwrap_or(1))
+                                }
                                 Some(ep) => format!("{title} {ep:02}"),
                                 None => title.clone(),
                             };
+                            ov.set_online_movie(movie);
                             ov.set_online_file(online_file.into());
                             ov.set_online_aliases(aliases.into());
                             ov.set_online_default(query.clone().into());
@@ -2787,6 +2837,7 @@ impl PlayerController {
     }
 
     fn prepare_surface(self: &Arc<Self>, ctx: &AppCtx) -> Option<isize> {
+        self.reset_online();
         let parent_hwnd = self.with_host_window(ctx, |win| hwnd_from_slint_window(win)).flatten();
         let Some(parent_hwnd) = parent_hwnd else {
             ctx.toast("无法获取 Win32 窗口句柄", true);
@@ -4218,6 +4269,7 @@ impl PlayerController {
     }
 
     pub fn refresh_tracks(&self, ctx: &AppCtx) {
+        let library = self.online.read().unwrap().clone();
         let Ok(val) = ctx.core.player_tracks(json!({})) else {
             return;
         };
@@ -4243,6 +4295,7 @@ impl PlayerController {
                 lang: lang.clone(),
             });
             let item = TrackItemData {
+                online_owned: kind == "sub" && t["external"] == true && library.owns(&id, &title),
                 id: SharedString::from(id),
                 kind: SharedString::from(kind.as_str()),
                 title: SharedString::from(title),
@@ -4255,11 +4308,16 @@ impl PlayerController {
                 sub.push(item);
             }
         }
+        if !Arc::ptr_eq(&self.online.read().unwrap(), &library) {
+            return;
+        }
         if let Ok(mut g) = self.last_tracks.write() {
             *g = records;
         }
         let ov_weak = self.overlay.clone();
+        let current = Arc::downgrade(&library);
         let _ = slint::invoke_from_event_loop(move || {
+            if current.upgrade().is_none_or(|it| it.expired.load(Ordering::Acquire)) { return; }
             if let Some(ov) = ov_weak.upgrade() {
                 // Opening the drawer also requests tracks. Keep unchanged repeaters intact.
                 let changed = |model: ModelRc<TrackItemData>, rows: &[TrackItemData]| {
@@ -4298,6 +4356,7 @@ impl PlayerController {
     /// 0ms 同步隐藏播放浮层 + 拆掉视频层 + 停掉后台几何同步循环 + 隐藏主窗口并退出事件循环，
     /// 彻底杜绝「主窗关了但播放按钮还浮在屏幕上、再点退出才关软件」的残留幽灵窗口。
     pub fn shutdown_app(&self, ctx: &AppCtx) {
+        self.reset_online();
         let was_playing = {
             let mut g = self.playing.lock().unwrap();
             let w = *g;
@@ -4358,6 +4417,7 @@ impl PlayerController {
     }
 
     fn stop_inner(&self, ctx: &AppCtx, wait_report: bool) {
+        self.reset_online();
         let was_playing = {
             let mut g = self.playing.lock().unwrap();
             let w = *g;

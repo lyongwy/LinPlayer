@@ -42,8 +42,8 @@ pub struct Hit {
     pub name: String,
     pub lang: String,
     pub millis: u64,
-    url: String,
-    ext: String,
+    pub(crate) url: String,
+    pub(crate) ext: String,
 }
 
 fn client() -> Result<Client> {
@@ -53,6 +53,8 @@ fn client() -> Result<Client> {
         .build()?)
 }
 fn read(r: reqwest::blocking::Response, limit: u64) -> Result<Vec<u8>> {
+    ensure!(r.status().as_u16() != 429, "字幕源限流，请稍后重试");
+    ensure!(r.status().as_u16() != 403, "字幕源拒绝访问，请切换来源");
     ensure!(r.status().is_success(), "字幕库请求失败");
     let mut data = Vec::new();
     r.take(limit + 1).read_to_end(&mut data)?;
@@ -116,20 +118,47 @@ pub fn search(q: &str) -> Result<Vec<Hit>> {
     }
     Ok(out)
 }
+pub fn message(err: &anyhow::Error) -> &'static str {
+    if err
+        .downcast_ref::<reqwest::Error>()
+        .is_some_and(|e| e.is_timeout())
+        || err
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut)
+    {
+        return "请求超时，请稍后重试";
+    }
+    match err.to_string().as_str() {
+        "字幕源限流，请稍后重试" => "字幕源限流，请稍后重试",
+        "字幕源拒绝访问，请切换来源" => "字幕源拒绝访问，请切换来源",
+        "无结果" => "未找到可用字幕",
+        "请填写片名" => "请填写有效片名",
+        "文件过大" => "文件过大，已取消下载",
+        "无效字幕" => "字幕格式无效，请更换版本",
+        _ => "字幕源请求失败，请重试或切换来源",
+    }
+}
+#[cfg(test)]
 pub fn download(h: &Hit) -> Result<tempfile::NamedTempFile> {
-    use std::io::Write;
+    save(&fetch(h)?, &h.ext)
+}
+pub fn fetch(h: &Hit) -> Result<Vec<u8>> {
     let bytes = read(client()?.get(&h.url).send()?, 5 * 1024 * 1024)?;
-    let ext = h.ext.as_str();
+
     let text = String::from_utf8_lossy(&bytes);
     ensure!(
         text.contains("-->") || text.contains("Dialogue:"),
         "无效字幕"
     );
+    Ok(bytes)
+}
+pub fn save(bytes: &[u8], ext: &str) -> Result<tempfile::NamedTempFile> {
+    use std::io::Write;
     let mut f = tempfile::Builder::new()
         .prefix("LinPlayer-")
         .suffix(&format!(".{ext}"))
         .tempfile()?;
-    f.write_all(&bytes)?;
+    f.write_all(bytes)?;
     f.flush()?;
     Ok(f)
 }
@@ -156,6 +185,22 @@ mod tests {
             "{} / {} bytes",
             hit.name,
             file.as_file().metadata().unwrap().len()
+        );
+    }
+}
+
+#[cfg(test)]
+mod status_tests {
+    use super::*;
+    #[test]
+    fn errors_are_safe() {
+        assert_eq!(
+            message(&anyhow::anyhow!("字幕源限流，请稍后重试")),
+            "字幕源限流，请稍后重试"
+        );
+        assert!(!message(&anyhow::anyhow!("https://example.org/private")).contains("private"));
+        assert!(
+            message(&std::io::Error::from(std::io::ErrorKind::TimedOut).into()).contains("超时")
         );
     }
 }

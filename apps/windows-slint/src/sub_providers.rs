@@ -40,7 +40,9 @@ fn api(url: &str) -> Result<Value> {
     Ok(serde_json::from_slice(&get(url, 4 << 20)?)?)
 }
 pub fn parse(q: &str) -> (&str, u32, u32) {
-    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)^(.+?)\s+(?:S(\d{1,2})E|EP?)?(\d{1,3})$").unwrap());
+    static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)^(.+?)\s+(?:S(\d{1,2})E|EP?)?(\d{1,3})$").unwrap()
+    });
     if let Some(c) = RE.captures(q) {
         (
             c.get(1).unwrap().as_str(),
@@ -77,7 +79,10 @@ fn matches_title(name: &str, query: &str) -> bool {
     let q = norm(query);
     !q.is_empty() && n.contains(&q)
 }
-pub fn search(source: i32, q: &str) -> Result<Vec<Hit>> {
+pub fn parse_query(q: &str, movie: bool) -> (&str, u32, u32) {
+    if movie { (q, 1, 1) } else { parse(q) }
+}
+fn search_query(source: i32, q: &str, movie: bool) -> Result<Vec<Hit>> {
     let q = q.trim();
     ensure!(
         !q.is_empty()
@@ -87,7 +92,7 @@ pub fn search(source: i32, q: &str) -> Result<Vec<Hit>> {
             && !q.contains('?'),
         "请填写片名"
     );
-    let (title, s, e) = parse(q);
+    let (title, s, e) = parse_query(q, movie);
     let mut out = vec![];
     let mut seen = HashSet::new();
     match source {
@@ -253,10 +258,10 @@ pub fn aliases(original: &str, file: &str) -> String {
     }
     out.join("|")
 }
-pub fn multi(source: i32, q: &str, extra: &str) -> Result<Vec<Hit>> {
+pub fn multi(source: i32, q: &str, extra: &str, movie: bool) -> Result<Vec<Hit>> {
     let mut parts = q.split('|').map(str::trim).filter(|s| !s.is_empty());
     let first = parts.next().ok_or(anyhow::anyhow!("请填写片名"))?;
-    let (title, season, ep) = parse(first);
+    let (title, season, ep) = parse_query(first, movie);
     let tail = &first[title.len()..];
     let mut queries = vec![first.to_owned()];
     for alt in parts
@@ -264,13 +269,17 @@ pub fn multi(source: i32, q: &str, extra: &str) -> Result<Vec<Hit>> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        if !queries.iter().any(|x| parse(x).0.eq_ignore_ascii_case(alt)) && queries.len() < 3 {
+        if !queries
+            .iter()
+            .any(|x| parse_query(x, movie).0.eq_ignore_ascii_case(alt))
+            && queries.len() < 3
+        {
             queries.push(format!("{alt}{tail}"));
         }
     }
     if source == 0 && season == 1 && !tail.is_empty() {
         let alt = format!("{title} {ep:02}");
-        if !queries.contains(&alt) {
+        if queries.len() < 3 && !queries.contains(&alt) {
             queries.push(alt)
         }
     }
@@ -281,13 +290,22 @@ pub fn multi(source: i32, q: &str, extra: &str) -> Result<Vec<Hit>> {
     let mut out = vec![];
     let mut seen = HashSet::new();
     let mut ok = false;
+    let mut failure = None;
     std::thread::scope(|s| {
         let tasks: Vec<_> = queries
             .iter()
-            .map(|x| s.spawn(move || search(source, x)))
+            .map(|x| s.spawn(move || search_query(source, x, movie)))
             .collect();
         for task in tasks {
-            if let Ok(Ok(group)) = task.join() {
+            let group = match task.join() {
+                Ok(Ok(rows)) => rows,
+                Ok(Err(err)) => {
+                    failure = Some(err);
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            {
                 ok = true;
                 for h in group {
                     if seen.insert(h.url.clone()) {
@@ -297,6 +315,11 @@ pub fn multi(source: i32, q: &str, extra: &str) -> Result<Vec<Hit>> {
             }
         }
     });
+    if out.is_empty()
+        && let Some(err) = failure
+    {
+        return Err(err);
+    }
     ensure!(ok, "搜索失败，请稍后重试");
     if out
         .iter()
@@ -323,4 +346,10 @@ mod provider_tests {
             "예시드라마|Example Series"
         );
     }
+}
+
+#[test]
+fn numeric_movie_title() {
+    assert_eq!(parse_query("Example 42", true).0, "Example 42");
+    assert_eq!(parse_query("Example 42", false), ("Example", 1, 42));
 }
