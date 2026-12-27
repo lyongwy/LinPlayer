@@ -122,22 +122,21 @@ impl Hit {
             parts.join("+")
         }
     }
-    pub fn accepts(&self, idx: i32) -> bool {
-        let label = self.label();
-        match idx {
-            1 => label.contains("简中"),
-            2 => label.contains("繁中"),
-            3 => label.contains('+'),
-            4 => label == "日语",
-            5 => label == "英语",
-            6 => label == "韩语",
-            7 => {
-                !label.contains('+')
-                    && !matches!(label.as_str(), "简中" | "繁中" | "日语" | "英语" | "韩语")
-            }
-            _ => true,
-        }
-    }
+}
+
+// Order matches the filter buttons on the Windows subtitle panel.
+pub(super) fn language_filters(label: &str) -> [bool; 8] {
+    let bilingual = label.contains('+');
+    [
+        true,
+        label.contains("简中"),
+        label.contains("繁中"),
+        bilingual,
+        label == "日语",
+        label == "英语",
+        label == "韩语",
+        !bilingual && !matches!(label, "简中" | "繁中" | "日语" | "英语" | "韩语"),
+    ]
 }
 re!(
     JA,
@@ -459,21 +458,20 @@ fn runtime_and_filters() {
     prefer_complete(&mut hits, 1422.);
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].millis, 1421000);
-    assert!(hits[0].accepts(1) && hits[0].accepts(3) && !hits[0].accepts(4));
-    assert!(
-        Hit {
-            lang: "ja".into(),
-            ..Default::default()
-        }
-        .accepts(4)
+    let (_, filters) = hits[0].summary("", false);
+    assert_eq!(
+        filters,
+        [true, true, false, true, false, false, false, false]
     );
-    assert!(
-        Hit {
-            lang: "en".into(),
+    for (lang, index) in [("ja", 4), ("en", 5), ("ko", 6), ("其他", 7)] {
+        let hit = Hit {
+            lang: lang.into(),
             ..Default::default()
-        }
-        .accepts(5)
-    );
+        };
+        let (_, flags) = hit.summary("", false);
+        assert!(flags[0] && flags[index]);
+        assert_eq!(flags.iter().filter(|&&b| b).count(), 2);
+    }
 }
 
 impl Hit {
@@ -510,10 +508,10 @@ fn result_summary() {
         ..Default::default()
     };
     assert_eq!(hit.heading("示例剧集 S01E02"), "S02E04  示例剧集");
-    assert_eq!(hit.details("", false), "英语 · SRT · 23:42");
+    assert_eq!(hit.summary("", false).0, "英语 · SRT · 23:42");
     let unknown = Hit { millis: 0, ..hit };
-    assert_eq!(unknown.details("", true), "英语 · SRT · 时长未知");
-    assert_eq!(unknown.details("", false), "英语 · SRT");
+    assert_eq!(unknown.summary("", true).0, "英语 · SRT · 时长未知");
+    assert_eq!(unknown.summary("", false).0, "英语 · SRT");
 }
 
 #[test]

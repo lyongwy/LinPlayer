@@ -11,8 +11,10 @@ impl Hit {
             _ => "加载",
         }
     }
-    pub fn details(&self, file: &str, movie: bool) -> String {
-        let mut parts = vec![self.label()];
+    pub fn summary(&self, file: &str, movie: bool) -> (String, [bool; 8]) {
+        let label = self.label();
+        let filters = episode_match::language_filters(&label);
+        let mut parts = vec![label];
         if self.action() == "加载" {
             parts.push(self.ext.to_ascii_uppercase())
         }
@@ -28,7 +30,7 @@ impl Hit {
         } else if movie && self.action() == "加载" {
             parts.push("时长未知".into());
         }
-        parts.join(" · ")
+        (parts.join(" · "), filters)
     }
     pub fn web(&self) -> Option<&str> {
         (self.ext == "web").then_some(&self.url)
@@ -48,11 +50,17 @@ pub struct Hit {
     pub(crate) ext: String,
 }
 
-fn client() -> Result<Client> {
-    Ok(Client::builder()
+fn client() -> Result<&'static Client> {
+    // Reuse the TLS/connection pool across search aliases, expansion and downloads.
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    let client = Client::builder()
         .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::none())
-        .build()?)
+        .build()?;
+    Ok(CLIENT.get_or_init(|| client))
 }
 fn read(r: reqwest::blocking::Response, limit: u64) -> Result<Vec<u8>> {
     ensure!(r.status().as_u16() != 429, "字幕源限流，请稍后重试");

@@ -249,8 +249,10 @@ pub fn aliases(original: &str, file: &str) -> String {
         out.push(original.to_owned())
     }
     let stem = file.rsplit(['/', '\\']).next().unwrap_or("");
-    let marker = regex::Regex::new(r"(?i)[ ._-]+(?:s\d{1,2}e\d+|\d{4}[._ ]|ep\d{1,3})").unwrap();
-    if let Some(m) = marker.find(stem) {
+    static MARKER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)[ ._-]+(?:s\d{1,2}e\d+|\d{4}[._ ]|ep\d{1,3})").unwrap()
+    });
+    if let Some(m) = MARKER.find(stem) {
         let name = stem[..m.start()].replace(['.', '_'], " ");
         if name.len() < 160
             && name
