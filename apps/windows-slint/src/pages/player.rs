@@ -735,6 +735,167 @@ impl PlayerController {
                 });
             });
         }
+        // Online subtitle requests never receive the stream URL or server credentials.
+        {
+            use crate::online_sub::{self, Hit};
+            type Results = Arc<std::sync::Mutex<Vec<Hit>>>;
+            let results: Results = Arc::default();
+            let all: Results = Arc::default();
+            let cached = all.clone();
+            let filtered = results.clone();
+            let panel = ctrl.overlay.clone();
+            overlay.on_filter_online(move |language| {
+                let Some(o) = panel.upgrade() else { return };
+                let file = o.get_online_file().to_string();
+                let hits: Vec<Hit> = cached.lock().unwrap().iter()
+                    .filter(|h| h.accepts(language)).cloned().collect();
+                let names: Vec<slint::SharedString> = hits.iter().map(|h| h.name.as_str().into()).collect();
+                let query = o.get_online_heading();
+                let titles: Vec<slint::SharedString> = hits.iter().map(|h|h.heading(query.as_str()).into()).collect();
+                o.set_online_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
+                let details: Vec<slint::SharedString> = hits.iter().map(|h|h.details(&file).into()).collect();
+                o.set_online_details(ModelRc::from(Rc::new(VecModel::from(details))));
+                let actions: Vec<slint::SharedString> = hits.iter().map(|h| h.action().into()).collect();
+                o.set_online_language(language);
+                o.set_online_message(match (hits.len(),language) {
+                    (0,0) => "未找到字幕，试试原名".to_owned(),
+                    (0,_) => "没有匹配的语种，点击全部返回".to_owned(),
+                    (n,_) => format!("{n} 条结果 · 语种按来源或文件名识别"),
+                }.into());
+                *filtered.lock().unwrap() = hits;
+                o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
+                o.set_online_results(ModelRc::from(Rc::new(VecModel::from(names))));
+            });
+            let rows = results.clone();
+            let weak = ctrl.overlay.clone();
+            overlay.on_online_search(move |query, index| {
+                let Some(ov) = weak.upgrade() else { return };
+                ov.set_online_busy(true);
+                ov.set_online_message("正在搜索…".into());
+                ov.set_online_index(0);
+                ov.set_online_language(0);
+                ov.set_online_results(Default::default());
+                let source = ov.get_online_source();
+                let auto = ov.get_online_query() == ov.get_media_title() || ov.get_online_query() == ov.get_online_default();
+                let extra=if auto {ov.get_online_aliases().to_string()}else{String::new()};
+                let parent = rows.lock().unwrap().get(index as usize).cloned();
+                rows.lock().unwrap().clear();
+                let store = all.clone();
+                let runtime = ov.get_duration_secs();
+                let w = weak.clone();
+                let title = ov.get_media_title().to_string();
+                let episode = ov.get_media_subtitle().to_string();
+                let query = if auto && !ov.get_online_default().is_empty() { ov.get_online_default().to_string() } else { query.to_string() };
+                if parent.is_none() {
+                    let first=query.split('|').next().unwrap_or("").trim();
+                    let (name,season,ep)=online_sub::providers::parse(first);
+                    let heading=if name!=first {format!("{name} S{season:02}E{ep:02}")}else{name.to_owned()};
+                    ov.set_online_heading(heading.into());
+                }
+                let file=ov.get_online_file().to_string();
+                let default=ov.get_online_default().to_string();
+                let handle = slint::Weak::clone(&w);
+                std::thread::spawn(move || {
+                    let found = match parent {
+                        Some(hit) => online_sub::providers::expand(&hit),
+                        None => online_sub::providers::multi(source, &query,&extra).map(|mut hits|{
+                            let first=query.split('|').next().unwrap_or("").trim();
+                            let (title,mut season,mut ep)=online_sub::providers::parse(first);
+                            let (default_title,s,e)=online_sub::providers::parse(&default);
+                            let episode=first!=title || default_title!=default;
+                            if first==title{season=s;ep=e;}
+                            if source==0 { online_sub::episode_match::prefer_complete(&mut hits,runtime); }
+                            if source==0 && episode{
+                                let titles=format!("{title}|{extra}|{default_title}|{}",online_sub::episode_match::file_title(&file));
+                                online_sub::episode_match::filter(&mut hits,season,ep,&titles,&file);
+                            }
+                            hits
+                        }),
+                    };
+                    let _ = slint::invoke_from_event_loop(move || {
+                        let Some(o) = handle.upgrade() else { return };
+                        o.set_online_busy(false);
+                        if o.get_media_title().as_str() != title
+                            || o.get_media_subtitle().as_str() != episode
+                        {
+                            o.set_online_message("".into());
+                            return;
+                        }
+                        match found {
+                            Ok(mut hits) => {
+                                for h in &mut hits {
+                                    if h.lang.is_empty() && h.action()=="加载" {
+                                        h.lang=match source {3=>"英语",4=>"日语",_=>""}.into();
+                                    }
+                                }
+                                *store.lock().unwrap() = hits;
+                                o.invoke_filter_online(0);
+                            }
+                            Err(_) => o.set_online_message("字幕源请求失败，请稍后重试或切换来源".into()),
+                        }
+                    });
+                });
+            });
+            let c = ctx.clone();
+            let ctrl_load = Arc::clone(&ctrl);
+            let files = Arc::new(std::sync::Mutex::new(Vec::new()));
+            overlay.on_online_load(move |idx| {
+                let Some(ov) = ctrl_load.overlay.upgrade() else {
+                    return;
+                };
+                let Some(hit) = results.lock().unwrap().get(idx as usize).cloned() else {
+                    return;
+                };
+                if let Some(url) = hit.web() {
+                    win_chrome::open_external(url);
+                    ov.set_online_message("网页下载后请导入本地字幕".into());
+                    return;
+                }
+                if hit.action() == "展开" {
+                    ov.invoke_online_search(ov.get_online_query(), idx);
+                    return;
+                }
+                let ctrl_bg = ctrl_load.clone();
+                let ctx = c.clone();
+                let files = files.clone();
+                let before = ctrl_bg.active_item.read().unwrap().clone();
+                ov.set_online_busy(true);
+                ov.set_online_message("正在加载…".into());
+                std::thread::spawn(move || {
+                    let status = match online_sub::download(&hit) {
+                        Ok(file) => {
+                            let current = ctrl_bg.active_item.read().unwrap().clone();
+                            if before.item_id != current.item_id
+                                || before.server != current.server
+                                || before.local_path != current.local_path
+                            {
+                                "已换集，取消加载"
+                            } else if ctx
+                                .core
+                                .player_add_subtitle(
+                                    json!({"url":file.path(),"title":format!("{} · {}",hit.label(),hit.name),"select":true}),
+                                )
+                                .is_ok()
+                            {
+                                files.lock().unwrap().push(file);
+                                ctrl_bg.refresh_tracks(&ctx);
+                                "已加载并选中"
+                            } else {
+                                "加载失败，请先播放视频"
+                            }
+                        }
+                        Err(_) => "下载失败，请换一条字幕",
+                    };
+                    let w = ctrl_bg.overlay.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(o) = w.upgrade() {
+                            o.set_online_message(status.into());
+                            o.set_online_busy(false);
+                        }
+                    });
+                });
+            });
+        }
         {
             let ctx = ctx.clone();
             let ctrl_c = Arc::clone(&ctrl);
@@ -2275,6 +2436,11 @@ impl PlayerController {
                     let ov_weak = ctrl_meta.overlay.clone();
                     let host_weak = ctrl_meta.host_ui.clone();
                     let dm_query_default = dm_title.clone();
+                    let alias_title=if !series_id.is_empty(){
+                        ctx_meta.core.emby_item_detail(sess_meta.to_args_with(json!({"item_id":series_id}))).ok().map(|v|str_field(&v,"original_title")).unwrap_or_default()
+                    }else{str_field(&detail,"original_title")};
+                    let aliases=crate::online_sub::providers::aliases(&alias_title,&dm_file_name);
+                    let online_file=dm_file_name.clone();
                     let _ = slint::invoke_from_event_loop(move || {
                         if let Some(hw) = host_weak.as_ref().and_then(|w| w.upgrade()) {
                             let win_t = if sub.is_empty() {
@@ -2285,6 +2451,18 @@ impl PlayerController {
                             hw.set_window_title(win_t.into());
                         }
                         if let Some(ov) = ov_weak.upgrade() {
+                            let query = match dm_episode_no {
+                                Some(ep) if dm_season_no.unwrap_or(1)>1 => format!("{title} S{:02}E{ep:02}",dm_season_no.unwrap_or(1)),
+                                Some(ep) => format!("{title} {ep:02}"),
+                                None => title.clone(),
+                            };
+                            ov.set_online_file(online_file.into());
+                            ov.set_online_aliases(aliases.into());
+                            ov.set_online_default(query.clone().into());
+                            ov.set_online_query(title.clone().into());
+                            ov.set_online_language(0);
+                            ov.set_online_results(Default::default());
+                            ov.set_online_message("".into());
                             ov.set_media_title(title.into());
                             ov.set_media_subtitle(sub.into());
                             if !dm_query_default.is_empty() {
@@ -2545,6 +2723,13 @@ impl PlayerController {
                 hw.set_window_title(title_ui.clone().into());
             }
             if let Some(ov) = ov_weak.upgrade() {
+                ov.set_online_file(title_ui.clone().into());
+                ov.set_online_aliases("".into());
+                ov.set_online_default(dm_query_default.clone().into());
+                ov.set_online_query(dm_query_default.clone().into());
+                ov.set_online_language(0);
+                ov.set_online_results(Default::default());
+                ov.set_online_message("".into());
                 ov.set_media_title(title_ui.into());
                 ov.set_media_subtitle("本地文件播放".into());
                 if !dm_query_default.is_empty() {
