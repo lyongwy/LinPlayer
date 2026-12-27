@@ -84,18 +84,91 @@ pub fn file_title(file: &str) -> String {
         name.trim().to_owned()
     }
 }
-pub fn language(s: &str) -> &'static str {
-    if SIMPLIFIED.is_match(s) {
-        "简中"
-    } else if TRAD.is_match(s) {
-        "繁中"
-    } else if s.contains(".ja.") {
-        "日语"
-    } else if s.contains(".en.") {
-        "英语"
-    } else {
-        "字幕"
+
+impl Hit {
+    pub fn label(&self) -> String {
+        let raw = self.lang.to_lowercase();
+        let a = if raw.is_empty() || raw == "其他" {
+            self.name.to_lowercase()
+        } else {
+            format!(" {raw} ")
+        };
+        let mut parts = Vec::new();
+        if SIMPLIFIED.is_match(&a) {
+            parts.push("简中")
+        }
+        if TRAD.is_match(&a) {
+            parts.push("繁中")
+        }
+        if raw == "zh" {
+            parts.push("中文")
+        }
+        if JA.is_match(&a) {
+            parts.push("日语")
+        }
+        if EN.is_match(&a) {
+            parts.push("英语")
+        }
+        if KO.is_match(&a) {
+            parts.push("韩语")
+        }
+        if parts.is_empty() {
+            if raw.is_empty() {
+                "未标注".into()
+            } else {
+                raw
+            }
+        } else {
+            parts.join("+")
+        }
     }
+    pub fn accepts(&self, idx: i32) -> bool {
+        let label = self.label();
+        match idx {
+            1 => label.contains("简中"),
+            2 => label.contains("繁中"),
+            3 => label.contains('+'),
+            4 => label == "日语",
+            5 => label == "英语",
+            6 => label == "韩语",
+            7 => {
+                !label.contains('+')
+                    && !matches!(label.as_str(), "简中" | "繁中" | "日语" | "英语" | "韩语")
+            }
+            _ => true,
+        }
+    }
+}
+re!(
+    JA,
+    r"(?i)日语|日文|日語|中日|(?:^|[^a-z])(?:ja|jp|jpn|japanese|jpsc|jptc)(?:$|[^a-z])"
+);
+re!(
+    EN,
+    r"(?i)英语|英文|英語|中英|(?:^|[^a-z])(?:en|eng|english)(?:$|[^a-z])"
+);
+re!(
+    KO,
+    r"(?i)韩语|韩文|(?:^|[^a-z])(?:ko|kor|korean)(?:$|[^a-z])"
+);
+
+// Prefer a matching runtime. Keep unknown lengths ahead of clearly truncated copies.
+pub fn prefer_complete(hits: &mut Vec<Hit>, seconds: f32) {
+    let target = (seconds * 1000.) as u64;
+    hits.sort_by_key(|h| {
+        let diff = h.millis.abs_diff(target);
+        if target == 0 {
+            (0, u64::MAX - h.millis)
+        } else if h.millis == 0 {
+            (1, u64::from(!h.lang.contains('&')))
+        } else if diff <= target / 20 {
+            (0, diff)
+        } else {
+            (2, diff)
+        }
+    });
+    let mut seen = HashSet::new();
+    hits.retain(|h| seen.insert(h.name.to_lowercase()));
 }
 pub fn same(name: &str, file: &str) -> bool {
     let stem = file.rsplit_once('.').map_or(file, |p| p.0);
@@ -145,9 +218,9 @@ pub fn filter(hits: &mut Vec<Hit>, season: u32, ep: u32, titles: &str, file: &st
         } else {
             3
         };
-        let lang = match language(n) {
-            "简中" => 0,
-            "繁中" => 1,
+        let lang = match h.label().as_str() {
+            x if x.contains("简中") => 0,
+            x if x.contains("繁中") => 1,
             _ => 2,
         };
         ranked.push(((tier == 3, !exact, lang, tier), h));
@@ -174,6 +247,7 @@ mod tests {
                 name: n.to_string(),
                 url: String::new(),
                 ext: "ass".into(),
+                ..Default::default()
             })
             .collect();
         filter(
@@ -225,4 +299,35 @@ mod tests {
             "Example Series"
         );
     }
+}
+
+#[test]
+fn runtime_and_filters() {
+    let mut hits = vec![467000, 0, 1421000, 2200000]
+        .into_iter()
+        .map(|millis| Hit {
+            name: "Example.ass".into(),
+            millis,
+            lang: "简体&日语".into(),
+            ..Default::default()
+        })
+        .collect();
+    prefer_complete(&mut hits, 1422.);
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].millis, 1421000);
+    assert!(hits[0].accepts(1) && hits[0].accepts(3) && !hits[0].accepts(4));
+    assert!(
+        Hit {
+            lang: "ja".into(),
+            ..Default::default()
+        }
+        .accepts(4)
+    );
+    assert!(
+        Hit {
+            lang: "en".into(),
+            ..Default::default()
+        }
+        .accepts(5)
+    );
 }

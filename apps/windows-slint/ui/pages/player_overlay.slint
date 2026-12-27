@@ -1086,10 +1086,12 @@ export component PlayerOverlayWindow inherits Window {
     in-out property <bool> online-busy: false;
     in-out property <int> online-source: 0;
     in-out property <[string]> online-actions;
+    in-out property <int> online-language: 0;
+    callback filter-online(int);
     callback online-search(string, int);
     function pick-source(source: int) {
         if (!root.online-busy && root.online-source != source) {
-            root.online-source = source;
+            root.online-source = source; root.online-language = 0;
             root.online-index = 0;
             root.online-results = [];
             root.online-message = source == 3 ? "英文剧名 + S01E02 · 英语字幕" : source == 4 ? "建议输入罗马字片名 + 集数" : source == 1 ? "选择结果后在内嵌页下载" : "输入片名后点击搜索";
@@ -2146,6 +2148,18 @@ export component PlayerOverlayWindow inherits Window {
                                     color: white; font-size: 12px; input-type: password;
                                     text <=> root.assrt-token; single-line: true; vertical-alignment: center;
                                     accepted => { root.search-now(); }
+                                }
+                            }
+                            if root.online-results.length > 0 || root.online-language != 0: HorizontalLayout {
+                                height: 26px; spacing: 2px;
+                                for lang[j] in ["全部","简中","繁中","双语","日语","英语","韩语","其他"]: Rectangle {
+                                    horizontal-stretch: 1; border-radius: 4px;
+                                    background: root.online-language == j ? #d92d28 : #ffffff12;
+                                    Text { text: lang; font-size: 11px; color: white;
+                                        horizontal-alignment: center; vertical-alignment: center; }
+                                    TouchArea { mouse-cursor: pointer;
+                                        clicked => { if !root.online-busy { root.filter-online(j); } }
+                                    }
                                 }
                             }
                             if root.online-message != "": Text {

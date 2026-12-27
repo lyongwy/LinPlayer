@@ -64,6 +64,7 @@ fn row(name: &str, url: String, ext: &str) -> Hit {
         name: name.into(),
         url,
         ext: ext.into(),
+        ..Default::default()
     }
 }
 fn matches_title(name: &str, query: &str) -> bool {
@@ -200,7 +201,9 @@ pub fn expand(hit: &Hit) -> Result<Vec<Hit>> {
                 continue;
             }
             let lang = a.attr("id").unwrap().trim_start_matches("download_");
-            out.push(row(&format!("{lang} · {}", hit.name), u, "srt"));
+            let mut sub=row(&format!("{lang} · {}", hit.name), u, "srt");
+            sub.lang=lang.to_owned();
+            out.push(sub);
         }
         out.sort_by_key(|h| {
             if h.name.starts_with("zh") {

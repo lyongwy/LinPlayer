@@ -31,9 +31,11 @@ use reqwest::blocking::Client;
 use serde_json::Value;
 use std::{collections::HashSet, io::Read, time::Duration};
 
-#[derive(Clone)]
+#[derive(Clone,Default)]
 pub struct Hit {
     pub name: String,
+    pub lang: String,
+    pub millis: u64,
     url: String,
     ext: String,
 }
@@ -81,9 +83,10 @@ pub fn search(q: &str) -> Result<Vec<Hit>> {
         if matches!(ext.as_str(), "srt" | "ass" | "ssa" | "vtt")
             && allowed(&url)
             && !name.is_empty()
-            && seen.insert(name.clone())
+            && seen.insert(url.clone())
         {
-            out.push(Hit { name, url, ext });
+            let lang=item["languages"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join("&");
+            out.push(Hit { name, url, ext, lang, millis:item["duration"].as_u64().unwrap_or_default() });
         }
     }
     if let Some(ep) = q

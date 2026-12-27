@@ -740,6 +740,33 @@ impl PlayerController {
             use crate::online_sub::{self, Hit};
             type Results = Arc<std::sync::Mutex<Vec<Hit>>>;
             let results: Results = Arc::default();
+            let all: Results = Arc::default();
+            let cached = all.clone();
+            let filtered = results.clone();
+            let panel = ctrl.overlay.clone();
+            overlay.on_filter_online(move |language| {
+                let Some(o) = panel.upgrade() else { return };
+                let file = o.get_online_file().to_string();
+                let hits: Vec<Hit> = cached.lock().unwrap().iter()
+                    .filter(|h| h.accepts(language)).cloned().collect();
+                let names: Vec<slint::SharedString> = hits.iter().map(|h| {
+                    let ver = if online_sub::episode_match::same(&h.name, &file) { "同版 · " } else { "" };
+                    let lang = h.label();
+                    if h.action() == "加载" || lang != "未标注" {
+                        format!("{ver}{lang} · {}", h.name).into()
+                    } else { h.name.as_str().into() }
+                }).collect();
+                let actions: Vec<slint::SharedString> = hits.iter().map(|h| h.action().into()).collect();
+                o.set_online_language(language);
+                o.set_online_message(match (hits.len(),language) {
+                    (0,0) => "未找到字幕，试试原名".to_owned(),
+                    (0,_) => "没有匹配的语种，点击全部返回".to_owned(),
+                    (n,_) => format!("{n} 条结果 · 语种按来源或文件名识别"),
+                }.into());
+                *filtered.lock().unwrap() = hits;
+                o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
+                o.set_online_results(ModelRc::from(Rc::new(VecModel::from(names))));
+            });
             let rows = results.clone();
             let weak = ctrl.overlay.clone();
             overlay.on_online_search(move |query, index| {
@@ -747,6 +774,7 @@ impl PlayerController {
                 ov.set_online_busy(true);
                 ov.set_online_message("正在搜索…".into());
                 ov.set_online_index(0);
+                ov.set_online_language(0);
                 ov.set_online_results(Default::default());
                 let source = ov.get_online_source();
                 let token = if source==5 { ov.get_assrt_token().to_string() }else{ String::new() };
@@ -754,7 +782,8 @@ impl PlayerController {
                 let extra=if auto {ov.get_online_aliases().to_string()}else{String::new()};
                 let parent = rows.lock().unwrap().get(index as usize).cloned();
                 rows.lock().unwrap().clear();
-                let store = rows.clone();
+                let store = all.clone();
+                let runtime = ov.get_duration_secs();
                 let w = weak.clone();
                 let title = ov.get_media_title().to_string();
                 let episode = ov.get_media_subtitle().to_string();
@@ -771,6 +800,7 @@ impl PlayerController {
                             let (default_title,s,e)=online_sub::providers::parse(&default);
                             let episode=first!=title || default_title!=default;
                             if first==title{season=s;ep=e;}
+                            if source==0 { online_sub::episode_match::prefer_complete(&mut hits,runtime); }
                             if source==0 && episode{
                                 let titles=format!("{title}|{extra}|{default_title}|{}",online_sub::episode_match::file_title(&file));
                                 online_sub::episode_match::filter(&mut hits,season,ep,&titles,&file);
@@ -789,26 +819,8 @@ impl PlayerController {
                         }
                         match found {
                             Ok(hits) => {
-                                let names: Vec<slint::SharedString> =
-                                    hits.iter().map(|h| {
-                                        if source==0 {
-                                            let ver=if online_sub::episode_match::same(&h.name,&file){"同版 · "}else{""};
-                                            format!("{ver}{} · {}",online_sub::episode_match::language(&h.name),h.name).into()
-                                        }else{h.name.as_str().into()}
-                                    }).collect();
-                                o.set_online_message(
-                                    if hits.is_empty() {
-                                        "未找到字幕，试试原名"
-                                    } else {
-                                        "请核对集数与版本"
-                                    }
-                                    .into(),
-                                );
-                                let actions: Vec<slint::SharedString> =
-                                    hits.iter().map(|h| h.action().into()).collect();
-                                o.set_online_actions(ModelRc::from(Rc::new(VecModel::from(actions))));
                                 *store.lock().unwrap() = hits;
-                                o.set_online_results(ModelRc::from(Rc::new(VecModel::from(names))));
+                                o.invoke_filter_online(0);
                             }
                             Err(e) => o.set_online_message(if source==5 && e.to_string().contains("Assrt") {e.to_string().into()}else{"搜索失败，请稍后重试".into()}),
                         }
@@ -852,7 +864,7 @@ impl PlayerController {
                             } else if ctx
                                 .core
                                 .player_add_subtitle(
-                                    json!({"url":file.path(),"title":hit.name,"select":true}),
+                                    json!({"url":file.path(),"title":format!("{} · {}",hit.label(),hit.name),"select":true}),
                                 )
                                 .is_ok()
                             {
@@ -2440,6 +2452,7 @@ impl PlayerController {
                             ov.set_online_aliases(aliases.into());
                             ov.set_online_default(query.clone().into());
                             ov.set_online_query(title.clone().into());
+                            ov.set_online_language(0);
                             ov.set_online_results(Default::default());
                             ov.set_online_message("".into());
                             ov.set_media_title(title.into());
@@ -2706,6 +2719,7 @@ impl PlayerController {
                 ov.set_online_aliases("".into());
                 ov.set_online_default(dm_query_default.clone().into());
                 ov.set_online_query(dm_query_default.clone().into());
+                ov.set_online_language(0);
                 ov.set_online_results(Default::default());
                 ov.set_online_message("".into());
                 ov.set_media_title(title_ui.into());
